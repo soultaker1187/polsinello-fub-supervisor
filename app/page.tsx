@@ -40,8 +40,8 @@ export default async function Overview() {
       {report && (
         <>
           <div className="tiles">
-            <a className="tile hot" href="/needs-a-call"><div className="n">{num(report.totals.neglected)}</div><div className="l">Need a call (no contact in {report.settings.neglectedDays}+ days){prev ? ` · was ${num(prev.neglected)}` : ""}</div></a>
-            <a className="tile hot" href="/hot-sheet"><div className="n">{num(report.totals.atRisk)}</div><div className="l">At risk ({report.settings.atRiskDays}–{report.settings.neglectedDays - 1} days without contact)</div></a>
+            <a className="tile hot" href="/needs-a-call"><div className="n">{num(report.totals.neglected)}</div><div className="l">Need a call (past their stage’s follow-up window){prev ? ` · was ${num(prev.neglected)}` : ""}</div></a>
+            <a className="tile hot" href="/hot-sheet"><div className="n">{num(report.totals.atRisk)}</div><div className="l">At risk (close to the end of their window)</div></a>
             <a className="tile hot" href="/new-leads"><div className="n">{graded.length ? Math.round((inTime / graded.length) * 100) : 0}%</div><div className="l">New leads reached within {report.settings.responseMinutes} min ({inTime} of {graded.length}, last 7 days)</div></a>
             <div className="tile"><div className="n">{num(report.totals.inScope)}</div><div className="l">Active leads being watched</div></div>
             <div className="tile"><div className="n">{num(report.totals.neverContacted)}</div><div className="l">Of those, never contacted</div></div>
@@ -74,6 +74,29 @@ export default async function Overview() {
               </tbody>
             </table>
           </div>
+
+          {report.holding?.total > 0 && (
+            <>
+              <h2>Holding pool</h2>
+              <p className="muted">Leads parked in {report.holding.accounts.map((a) => a.name).join(", ")}. They are left off the scorecard, get no notes and are never swept.</p>
+              <div className="tiles">
+                <div className="tile"><div className="n">{num(report.holding.total)}</div><div className="l">Leads in the pool</div></div>
+                <div className="tile hot"><div className="n">{num(report.holding.overdue)}</div><div className="l">Past their stage’s follow-up window</div></div>
+                <div className="tile"><div className="n">{num(report.holding.neverContacted)}</div><div className="l">Never contacted</div></div>
+                <a className="tile hot" href="/unclaimed"><div className="n">{num(report.holding.newLeads7d)}</div><div className="l">Arrived in the last 7 days with no agent</div></a>
+              </div>
+              <div className="card">
+                <table>
+                  <thead><tr><th>Stage</th><th className="r">Leads</th><th className="r">Follow-up window</th><th className="r">Past the window</th></tr></thead>
+                  <tbody>
+                    {report.holding.stages.slice(0, 20).map((x) => (
+                      <tr key={x.name}><td>{x.name}</td><td className="r">{num(x.count)}</td><td className="r">{x.limit ? `${x.limit} days` : "Not watched"}</td><td className="r">{x.limit ? num(x.overdue) : "—"}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
 
           {report.agents.some((a) => a.belowStandard.length) && (
             <>

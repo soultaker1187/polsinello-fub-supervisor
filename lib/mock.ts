@@ -3,7 +3,8 @@ const AGENTS = [
   { id: 1, name: "Avery Stone" }, { id: 2, name: "Blake Rivers" }, { id: 3, name: "Casey Lane" },
   { id: 4, name: "Devon Hart" }, { id: 5, name: "Emery Cole" }, { id: 6, name: "Finley Brooks" },
 ];
-const STAGES = ["Lead", "Lead", "Lead", "Hot Prospect", "Nurture", "Nurture", "Active Client", "Past Client", "Closed", "Sphere", "Trash", ""];
+const HOLDING = { id: 7, name: "Morgan Pool*" };
+const STAGES = ["Lead", "Lead", "A-Hot-Weekly", "B-Warm-Bi-Weekly", "C-Nurture-Monthly", "D-Cold-Quarterly", "Active Client", "Past Client", "Closed", "Sphere", "Trash", ""];
 const SOURCES = ["Website", "Facebook", "Google Ads", "Referral", "Open House", "", "MyValue"];
 
 function rng(seed: number) {
@@ -20,7 +21,7 @@ function person(i: number, now: number) {
   const day = 86400000;
   const recent = i <= 60; // newest 60 arrived in the last week
   const created = recent ? now - Math.floor(r() * 7 * day) - 20 * 60000 : now - Math.floor((8 + r() * 700) * day);
-  const agent = AGENTS[Math.floor(r() * AGENTS.length)];
+  const agent = i % 3 === 0 ? HOLDING : AGENTS[Math.floor(r() * AGENTS.length)];
   const inPond = r() < 0.06 || i % 5 === 0;
   const unassigned = !inPond && r() < 0.02;
   const contacted = r() < 0.78;
@@ -58,7 +59,7 @@ export async function mockFetch(url: string, init?: { method?: string; body?: un
     mockWrites.push({ url: u.pathname, body: init?.body });
     return {};
   }
-  if (u.pathname.endsWith("/users")) return { _metadata: { total: AGENTS.length, nextLink: null }, users: AGENTS };
+  if (u.pathname.endsWith("/users")) return { _metadata: { total: AGENTS.length + 1, nextLink: null }, users: [...AGENTS, HOLDING] };
   if (u.pathname.endsWith("/events")) {
     const offset = Number(u.searchParams.get("offset") ?? 0);
     const events = [];

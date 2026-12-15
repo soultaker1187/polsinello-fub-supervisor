@@ -28,7 +28,15 @@ async function main() {
   assert.equal(r.totals.people, 1234);
   assert.ok(r.totals.neglected > 0 && r.totals.neglected < r.totals.inScope);
   assert.equal(r.agents.reduce((a, b) => a + b.neglected, 0), r.totals.neglected);
-  assert.ok(r.neglected.every((x) => x.days >= 14 && x.userId));
+  assert.ok(r.neglected.every((x) => x.days >= x.limit && x.userId));
+  const lim = (st: string) => r.neglected.concat(r.atRisk).filter((x) => x.stage === st).map((x) => x.limit);
+  assert.ok(lim("A-Hot-Weekly").length && lim("A-Hot-Weekly").every((l) => l === 7));
+  assert.ok(lim("B-Warm-Bi-Weekly").every((l) => l === 14) && lim("C-Nurture-Monthly").every((l) => l === 30) && lim("D-Cold-Quarterly").every((l) => l === 90) && lim("Lead").every((l) => l === 14));
+  // holding account: reported as a pool, never scored, noted or swept
+  assert.ok(r.holding.total > 300 && r.holding.accounts.length === 1 && r.holding.accounts[0].name === "Morgan Pool*");
+  assert.ok(!r.agents.some((a) => a.userId === 7) && !r.neglected.some((x) => x.userId === 7) && !r.atRisk.some((x) => x.userId === 7) && !r.newLeads.some((x) => x.userId === 7));
+  assert.ok(r.notes.items.every((n) => n.userId !== 7));
+  assert.equal(r.holding.stages.reduce((a, b) => a + b.count, 0), r.holding.total);
   assert.ok(r.neglected.every((x) => !["closed", "past client", "sphere", "trash"].includes(x.stage.toLowerCase())));
   assert.ok(r.totals.duplicateGroups > 0);
   assert.ok(r.newLeads.length > 0 && r.newLeads.every((l) => l.status !== "pending" || Date.now() - l.clockStart < 5 * 60000 + 60000));
@@ -38,7 +46,7 @@ async function main() {
   for (const n of r.notes.items) perAgent.set(n.userId, (perAgent.get(n.userId) ?? 0) + 1);
   assert.ok([...perAgent.values()].every((n) => n <= 15));
   assert.equal(mockWrites.length, 0, "preview mode must not write to Follow Up Boss");
-  assert.ok(r.totals.atRisk > 0 && r.atRisk.every((x) => x.days >= 10 && x.days < 14 && x.userId));
+  assert.ok(r.totals.atRisk > 0 && r.atRisk.every((x) => x.days < x.limit && x.days >= Math.round((x.limit * 10) / 14) - 1 && x.userId));
   assert.equal(r.agents.reduce((a, b) => a + b.atRisk, 0), r.totals.atRisk);
   assert.equal(r.sweeps.mode, "off", "no pond chosen, so sweeps stay off");
   assert.ok(r.agents.some((a) => a.belowStandard.length), "mock agents are well below standard");
@@ -72,7 +80,7 @@ async function main() {
   const sp = (await getReport())!;
   assert.equal(sp.sweeps.mode, "preview");
   assert.equal(sp.sweeps.planned, 5);
-  assert.ok(sp.sweeps.items.every((i) => i.days >= 30 && i.status === "planned"));
+  assert.ok(sp.sweeps.items.every((i) => i.days >= 30 && i.fromUserId !== 7 && i.status === "planned"));
   assert.equal(puts(), 0, "sweep preview must not move anyone");
   await putJSON("settings.json", { ...DEFAULT_SETTINGS, sweepPondId: 9, sweepMode: "live", maxSweepsPerRun: 5 });
   steps = 0;

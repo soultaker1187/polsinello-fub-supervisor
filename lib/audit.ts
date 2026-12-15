@@ -1,4 +1,4 @@
-import { LIST_CAP, NEW_LEAD_LOOKBACK_DAYS, Settings, TZ } from "./config";
+import { isHoldingAccount, limitDaysFor, LIST_CAP, NEW_LEAD_LOOKBACK_DAYS, parseStageDays, riskDaysFor, Settings, TZ } from "./config";
 
 const DAY = 86400000;
 
@@ -19,7 +19,8 @@ export type P = {
   tags?: string[];
 };
 
-export type Row = { id: number; name: string; agent: string; userId: number | null; stage: string; source: string; created: number; lastContact: number | null; days: number };
+export type Row = { id: number; name: string; agent: string; userId: number | null; stage: string; source: string; created: number; lastContact: number | null; days: number; limit: number };
+export type Holding = { total: number; overdue: number; neverContacted: number; newLeads7d: number; accounts: { userId: number; name: string; count: number }[]; stages: { name: string; count: number; overdue: number; limit: number | null }[] };
 export type NewLead = { id: number; name: string; agent: string; userId: number | null; source: string; created: number; clockStart: number; firstResponse: number | null; minutes: number | null; status: "in_time" | "late" | "none" | "pending" };
 export type SweepItem = { personId: number; name: string; fromUserId: number; fromAgent: string; days: number; status: "planned" | "moved" | "failed"; at?: number };
 export type AgentRow = { userId: number; name: string; assigned: number; inScope: number; neglected: number; atRisk: number; belowStandard: string[]; pctNeglected: number; newLeads: number; inTime: number; late: number; none: number; medianMinutes: number | null };
@@ -34,6 +35,7 @@ export type Report = {
   tags: { name: string; count: number }[];
   tagTotals: { distinct: number; peopleWithTags: number };
   agents: AgentRow[];
+  holding: Holding;
   neglected: Row[];
   neglectedTruncated: boolean;
   atRisk: Row[];
@@ -125,9 +127,9 @@ export function torontoDate(ms: number): string {
   return `${t.y}-${String(t.m).padStart(2, "0")}-${String(t.d).padStart(2, "0")}`;
 }
 
-const row = (p: P, now: number): Row => ({
+const row = (p: P, now: number, limit = 0): Row => ({
   id: p.id, name: p.name, agent: p.agent, userId: p.userId, stage: p.stage, source: p.source, created: p.created,
-  lastContact: p.lastContact, days: Math.floor((now - (p.lastContact ?? p.created)) / DAY),
+  lastContact: p.lastContact, days: Math.floor((now - (p.lastContact ?? p.created)) / DAY), limit,
 });
 
 export function buildReport(people: P[], users: { id: number; name: string }[], ponds: { id: number; name: string }[], settings: Settings, stats: FieldStats, scanId: string, now: number): Report {
@@ -146,8 +148,22 @@ export function buildReport(people: P[], users: { id: number; name: string }[], 
     return a;
   };
 
-  const cutoff = now - settings.neglectedDays * DAY;
-  const riskCutoff = now - settings.atRiskDays * DAY;
+  const overrides = parseStageDays(settings.stageDays);
+  const limitCache = new Map<string, number>();
+  const limitFor = (stage: string) => {
+    let l = limitCache.get(stage);
+    if (l === undefined) limitCache.set(stage, (l = limitDaysFor(stage, settings, overrides)));
+    return l;
+  };
+  // Holding accounts park leads nobody is working: they are reported as a pool, never scored as an agent.
+  const holdingIds = new Map<number, boolean>();
+  const isHolding = (p: P) => {
+    if (!p.userId) return false;
+    let h = holdingIds.get(p.userId);
+    if (h === undefined) holdingIds.set(p.userId, (h = isHoldingAccount(userName.get(p.userId) ?? p.agent, settings)));
+    return h;
+  };
+  const hold = { total: 0, overdue: 0, neverContacted: 0, newLeads7d: 0, accounts: new Map<number, { userId: number; name: string; count: number }>(), stages: new Map<string, { name: string; count: number; overdue: number; limit: number | null }>() };
   const atRisk: Row[] = [];
   const neglected: Row[] = [];
   const noContactInfo: Row[] = [];
@@ -164,7 +180,23 @@ export function buildReport(people: P[], users: { id: number; name: string }[], 
       peopleWithTags++;
       for (const t of new Set(p.tags)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
     }
-    if (p.userId) agent(p.userId, p.agent).assigned++;
+    const held = isHolding(p);
+    const limit = limitFor(p.stage);
+    if (held) {
+      const stageOut = excluded.has(p.stage.toLowerCase());
+      const idle = (p.lastContact ?? p.created) < now - limit * DAY;
+      hold.total++;
+      const acc = hold.accounts.get(p.userId!) ?? hold.accounts.set(p.userId!, { userId: p.userId!, name: userName.get(p.userId!) ?? p.agent, count: 0 }).get(p.userId!)!;
+      acc.count++;
+      const key = p.stage || "(no stage)";
+      const st = hold.stages.get(key) ?? hold.stages.set(key, { name: key, count: 0, overdue: 0, limit: stageOut ? null : limit }).get(key)!;
+      st.count++;
+      if (!stageOut) {
+        if (idle) { hold.overdue++; st.overdue++; }
+        if (!p.lastContact) hold.neverContacted++;
+        if (p.via !== "Import" && p.created > now - NEW_LEAD_LOOKBACK_DAYS * DAY) hold.newLeads7d++;
+      }
+    } else if (p.userId) agent(p.userId, p.agent).assigned++;
     if (p.pondId) inPonds++;
     if (!p.stage) noStage++;
     if (!p.phones.length) noPhone++;
@@ -174,21 +206,21 @@ export function buildReport(people: P[], users: { id: number; name: string }[], 
     for (const e of p.emails) (byEmail.get(e) ?? byEmail.set(e, []).get(e)!).push(p);
     for (const ph of p.phones) (byPhone.get(ph) ?? byPhone.set(ph, []).get(ph)!).push(p);
 
-    const scoped = !excluded.has(p.stage.toLowerCase()) && Boolean(p.userId);
+    const scoped = !excluded.has(p.stage.toLowerCase()) && Boolean(p.userId) && !held;
     if (scoped) {
       inScope++;
       agent(p.userId!, p.agent).inScope++;
       const last = p.lastContact ?? null;
-      if ((last ?? p.created) < cutoff) {
-        neglected.push(row(p, now));
+      if ((last ?? p.created) < now - limit * DAY) {
+        neglected.push(row(p, now, limit));
         agent(p.userId!, p.agent).neglected++;
         if (!last) neverContacted++;
-      } else if ((last ?? p.created) < riskCutoff) {
-        atRisk.push(row(p, now));
+      } else if ((last ?? p.created) < now - riskDaysFor(limit, settings) * DAY) {
+        atRisk.push(row(p, now, limit));
         agent(p.userId!, p.agent).atRisk++;
       }
     }
-    if (p.userId && p.via !== "Import" && p.created > now - NEW_LEAD_LOOKBACK_DAYS * DAY && !excluded.has(p.stage.toLowerCase())) {
+    if (p.userId && !held && p.via !== "Import" && p.created > now - NEW_LEAD_LOOKBACK_DAYS * DAY && !excluded.has(p.stage.toLowerCase())) {
       newLeads.push({ id: p.id, name: p.name, agent: agent(p.userId, p.agent).name, userId: p.userId, source: p.source, created: p.created,
         clockStart: clockStart(p.created, settings.clockStartHour, settings.clockEndHour), firstResponse: null, minutes: null, status: "pending" });
     }
@@ -211,11 +243,11 @@ export function buildReport(people: P[], users: { id: number; name: string }[], 
   // Freshest slips first: the leads that most recently crossed the line are the most recoverable.
   neglected.sort((a, b) => (b.lastContact ?? b.created) - (a.lastContact ?? a.created));
   // Closest to the line first: these are the calls that keep a lead from becoming neglected.
-  atRisk.sort((a, b) => (a.lastContact ?? a.created) - (b.lastContact ?? b.created));
+  atRisk.sort((a, b) => ((a.lastContact ?? a.created) + a.limit * DAY) - ((b.lastContact ?? b.created) + b.limit * DAY));
 
   // Sweep plan: leads neglected the longest, capped per run. Nothing moves unless sweeps are live.
   const pond = ponds.find((x) => x.id === settings.sweepPondId);
-  const sweepable = settings.sweepMode !== "off" && pond ? neglected.filter((r) => r.days >= settings.sweepAfterDays && r.userId).sort((a, b) => b.days - a.days) : [];
+  const sweepable = settings.sweepMode !== "off" && pond ? neglected.filter((r) => r.days >= r.limit + (settings.sweepAfterDays - settings.neglectedDays) && r.userId).sort((a, b) => b.days - a.days) : [];
   const sweepItems: SweepItem[] = sweepable.slice(0, settings.maxSweepsPerRun).map((r) => ({ personId: r.id, name: r.name, fromUserId: r.userId!, fromAgent: r.agent, days: r.days, status: "planned" }));
   for (const a of agents.values()) a.pctNeglected = a.inScope ? Math.round((a.neglected / a.inScope) * 100) : 0;
 
@@ -226,6 +258,7 @@ export function buildReport(people: P[], users: { id: number; name: string }[], 
     tags: [...tagCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 1000),
     tagTotals: { distinct: tagCount.size, peopleWithTags },
     agents: [...agents.values()].sort((a, b) => b.neglected - a.neglected),
+    holding: { total: hold.total, overdue: hold.overdue, neverContacted: hold.neverContacted, newLeads7d: hold.newLeads7d, accounts: [...hold.accounts.values()].sort((a, b) => b.count - a.count), stages: [...hold.stages.values()].sort((a, b) => b.count - a.count) },
     neglected: neglected.slice(0, LIST_CAP),
     neglectedTruncated: neglected.length > LIST_CAP,
     atRisk: atRisk.slice(0, 5000),
@@ -300,7 +333,7 @@ export function planNotes(report: Report, ledger: Ledger, settings: Settings, no
     items.push({ personId, name, userId, agent: agentName, reason, status: "planned" });
   };
   for (const l of report.newLeads) if (l.status === "none") consider(l.id, l.name, l.userId, l.agent, `new lead, no ${settings.responseCounts === "call" ? "call" : "call or text"} yet`);
-  for (const r of report.neglected) consider(r.id, r.name, r.userId, r.agent, r.lastContact ? `no contact in ${r.days} days` : `no contact on record in the ${r.days} days since this lead arrived`);
+  for (const r of report.neglected) consider(r.id, r.name, r.userId, r.agent, (r.lastContact ? `no contact in ${r.days} days` : `no contact on record in the ${r.days} days since this lead arrived`) + (r.limit && r.stage ? ` (${r.stage}: follow up every ${r.limit} days)` : ""));
   return { items, heldBack };
 }
 

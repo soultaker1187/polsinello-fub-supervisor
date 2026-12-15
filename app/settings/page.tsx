@@ -1,5 +1,6 @@
 import { Shell } from "@/lib/Shell";
 import { getReport, getSettings } from "@/lib/scan";
+import { limitDaysFor } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +17,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <fieldset>
           <legend>Standards</legend>
           <div className="row2">
-            <div><label htmlFor="neglectedDays">Neglected after (days)</label><input id="neglectedDays" name="neglectedDays" type="number" min={1} max={365} defaultValue={s.neglectedDays} /></div>
+            <div><label htmlFor="neglectedDays">Neglected after (days) <span className="hint">(stages with no rhythm of their own)</span></label><input id="neglectedDays" name="neglectedDays" type="number" min={1} max={365} defaultValue={s.neglectedDays} /></div>
             <div><label htmlFor="responseMinutes">New lead response (minutes)</label><input id="responseMinutes" name="responseMinutes" type="number" min={1} max={1440} defaultValue={s.responseMinutes} /></div>
           </div>
-          <div><label htmlFor="atRiskDays">At risk after (days) <span className="hint">(the early warning before a lead becomes neglected)</span></label><input id="atRiskDays" name="atRiskDays" type="number" min={1} max={364} defaultValue={s.atRiskDays} /></div>
+          <label style={{ fontWeight: 400 }}><input type="checkbox" name="followStageCadence" defaultChecked={s.followStageCadence} /> Follow each stage’s own rhythm from its name: Weekly = 7 days, Bi-Weekly = 14, Monthly = 30, Quarterly = 90</label>
+          <div><label htmlFor="stageDays">Stage overrides <span className="hint">(one per line, for example: Lead = 3)</span></label>
+            <textarea id="stageDays" name="stageDays" rows={3} defaultValue={s.stageDays.join("\n")} />
+            {report && <span className="hint">In use now: {report.stages.filter((x) => x.inScope).map((x) => `${x.name} ${limitDaysFor(x.name, s)} days`).join(", ")}</span>}</div>
+          <div><label htmlFor="atRiskDays">At risk after (days) <span className="hint">(the early warning before a lead becomes neglected; scaled to each stage’s window)</span></label><input id="atRiskDays" name="atRiskDays" type="number" min={1} max={364} defaultValue={s.atRiskDays} /></div>
           <div><label htmlFor="responseCounts">What counts as a first response</label>
             <select id="responseCounts" name="responseCounts" defaultValue={s.responseCounts}><option value="call_or_text">A call or a personal text</option><option value="call">A call only</option></select>
             <span className="hint">Automated action-plan texts and emails never count.</span></div>
@@ -49,7 +54,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <select id="sweepMode" name="sweepMode" defaultValue={s.sweepMode}><option value="off">Off</option><option value="preview">Preview: list the leads that would be swept</option><option value="live">Live: move them to the pond in Follow Up Boss</option></select></div>
           {s.sweepMode !== "live" && <label style={{ fontWeight: 400 }}><input type="checkbox" name="confirmSweep" value="yes" /> I have reviewed the sweep preview and want leads moved to the pond.</label>}
           <div className="row2">
-            <div><label htmlFor="sweepAfterDays">Sweep after (days without contact)</label><input id="sweepAfterDays" name="sweepAfterDays" type="number" min={1} max={730} defaultValue={s.sweepAfterDays} /></div>
+            <div><label htmlFor="sweepAfterDays">Sweep after (days without contact) <span className="hint">(longer-rhythm stages get the same grace past their own window)</span></label><input id="sweepAfterDays" name="sweepAfterDays" type="number" min={1} max={730} defaultValue={s.sweepAfterDays} /></div>
             <div><label htmlFor="maxSweepsPerRun">Most leads swept per run</label><input id="maxSweepsPerRun" name="maxSweepsPerRun" type="number" min={1} max={500} defaultValue={s.maxSweepsPerRun} /></div>
           </div>
           <div><label htmlFor="sweepPondId">Pond that receives swept leads</label>

@@ -11,16 +11,16 @@ function Leads({ rows, limitDays, label }: { rows: Row[]; limitDays: number; lab
   return (
     <div className="card">
       <table>
-        <thead><tr><th>Lead</th><th>Stage</th><th>Source</th><th>Last connected</th><th className="r">Days</th><th>{label}</th></tr></thead>
+        <thead><tr><th>Lead</th><th>Stage</th><th>Source</th><th>Last connected</th><th className="r">Days</th><th className="r">Window</th><th>{label}</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
               <td><a href={fubPersonUrl(r.id)} target="_blank" rel="noreferrer noopener">{r.name}</a></td>
-              <td>{r.stage || "—"}</td><td>{r.source || "—"}</td><td>{fmtDate(r.lastContact)}</td><td className="r">{num(r.days)}</td>
-              <td>{fmtDate((r.lastContact ?? r.created) + limitDays * DAY)}</td>
+              <td>{r.stage || "—"}</td><td>{r.source || "—"}</td><td>{fmtDate(r.lastContact)}</td><td className="r">{num(r.days)}</td><td className="r">{r.limit || limitDays}</td>
+              <td>{fmtDate((r.lastContact ?? r.created) + (r.limit || limitDays) * DAY)}</td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={6} className="muted">Nothing here.</td></tr>}
+          {!rows.length && <tr><td colSpan={7} className="muted">Nothing here.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -64,11 +64,11 @@ export default async function HotSheet({ searchParams }: { searchParams: Promise
                 </table>
               </div>
 
-              <h2>2. At risk ({s.atRiskDays}–{s.neglectedDays - 1} days without contact)</h2>
+              <h2>2. At risk (close to the end of their stage’s window), most urgent first</h2>
               <Leads rows={atRisk.slice(0, 100)} limitDays={s.neglectedDays} label="Becomes neglected" />
               {atRisk.length > 100 && <p className="muted">Showing 100 of {num(atRisk.length)}.</p>}
 
-              <h2>3. Neglected ({s.neglectedDays}+ days), most recent slips first</h2>
+              <h2>3. Neglected (past their stage’s window), most recent slips first</h2>
               <Leads rows={neglected.slice(0, 50)} limitDays={s.neglectedDays} label="Neglected since" />
               {neglected.length > 50 && <p className="muted">Showing 50 of {num(neglected.length)}. The full list is under <a href={`/needs-a-call?agent=${picked}`}>Needs A Call</a>.</p>}
             </>

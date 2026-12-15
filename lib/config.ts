@@ -33,6 +33,10 @@ export type Settings = {
   standardMinNewLeads: number;
   /** Accounts that hold leads nobody is working (besides any user whose name ends with an asterisk). */
   holdingAccounts: string[];
+  /** Read each stage's follow-up rhythm from its name (Weekly, Bi-Weekly, Monthly, Quarterly). */
+  followStageCadence: boolean;
+  /** Per-stage overrides, one per entry: "Stage name = days". These win over the name-based rhythm. */
+  stageDays: string[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -56,6 +60,8 @@ export const DEFAULT_SETTINGS: Settings = {
   standardMinResponsePct: 50,
   standardMinNewLeads: 3,
   holdingAccounts: [],
+  followStageCadence: true,
+  stageDays: [],
 };
 
 export const NOTE_SUBJECT = "Needs A Call";
@@ -66,6 +72,41 @@ export const LIST_CAP = 20000;
 export function isHoldingAccount(name: string, settings: Pick<Settings, "holdingAccounts">): boolean {
   const n = name.trim().toLowerCase();
   return Boolean(n) && (n.endsWith("*") || settings.holdingAccounts.some((h) => h.toLowerCase() === n));
+}
+
+/** Follow-up rhythm a stage name states for itself, in days, or null when it states none. */
+export function cadenceFromName(stage: string): number | null {
+  const n = stage.toLowerCase();
+  if (/bi[\s-]?weekly|fortnight/.test(n)) return 14;
+  if (/weekly/.test(n)) return 7;
+  if (/bi[\s-]?monthly/.test(n)) return 60;
+  if (/monthly/.test(n)) return 30;
+  if (/quarterly/.test(n)) return 90;
+  if (/annual|yearly/.test(n)) return 365;
+  return null;
+}
+
+export function parseStageDays(lines: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const line of lines) {
+    const m = /^(.*?)\s*[=:]\s*(\d{1,3})\s*(?:days?)?\s*$/i.exec(String(line).trim());
+    if (!m || !m[1].trim()) continue;
+    const d = Math.min(365, Math.max(1, Number(m[2])));
+    out.set(m[1].trim().toLowerCase(), d);
+  }
+  return out;
+}
+
+/** Days without contact before a lead in this stage counts as neglected. */
+export function limitDaysFor(stage: string, settings: Pick<Settings, "neglectedDays" | "followStageCadence" | "stageDays">, overrides?: Map<string, number>): number {
+  const o = (overrides ?? parseStageDays(settings.stageDays)).get(stage.trim().toLowerCase());
+  if (o) return o;
+  return (settings.followStageCadence ? cadenceFromName(stage) : null) ?? settings.neglectedDays;
+}
+
+/** Days without contact before a lead is "at risk": the same share of its window as the base setting. */
+export function riskDaysFor(limit: number, settings: Pick<Settings, "neglectedDays" | "atRiskDays">): number {
+  return Math.max(1, Math.min(limit - 1, Math.round((limit * settings.atRiskDays) / settings.neglectedDays)));
 }
 
 export function fubPersonUrl(id: number): string {
@@ -90,6 +131,8 @@ export function clampSettings(input: Partial<Settings>): Settings {
     standardMinResponsePct: int(s.standardMinResponsePct, 0, 100, 50),
     standardMinNewLeads: int(s.standardMinNewLeads, 1, 100, 3),
     holdingAccounts: Array.isArray(s.holdingAccounts) ? s.holdingAccounts.map((x) => String(x).trim()).filter(Boolean).slice(0, 50) : [],
+    followStageCadence: s.followStageCadence !== false,
+    stageDays: Array.isArray(s.stageDays) ? [...parseStageDays(s.stageDays.map(String)).entries()].slice(0, 100).map(([k, v]) => `${k} = ${v}`) : [],
     neglectedDays,
     responseMinutes: int(s.responseMinutes, 1, 1440, 5),
     responseCounts: s.responseCounts === "call" ? "call" : "call_or_text",

@@ -11,7 +11,7 @@ export default async function Sweeps() {
   return (
     <Shell>
       <h1>Sweeps</h1>
-      <p className="sub">Leads neglected for {report?.settings.sweepAfterDays ?? 30} days or more are moved out of the agent's name and into a pond, so someone who wants them can pick them up.</p>
+      <p className="sub">Leads left {(report?.settings.sweepAfterDays ?? 30) - (report?.settings.neglectedDays ?? 14)} days or more past their stage’s follow-up window are moved out of the agent's name and into a pond, so someone who wants them can pick them up.</p>
       {!report && <p className="muted">No audit has run yet.</p>}
       {sw && sw.mode === "off" && <div className="banner preview"><strong>Sweeps are off.</strong> Choose the receiving pond in Settings to see a preview. Your ponds are listed there after the first audit.</div>}
       {sw && sw.mode === "preview" && <div className="banner preview"><strong>Preview.</strong> Nothing has been moved. These {num(sw.planned)} leads would go to “{sw.pondName}”{sw.heldBackByCap ? `, with ${num(sw.heldBackByCap)} more held for later runs` : ""}.</div>}
